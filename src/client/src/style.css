@@ -776,6 +776,32 @@ body:has(#join[open]) #loading {
   font-size: 1.05em;
 }
 
+#round-length {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--cream);
+  font-size: 1.05em;
+  font-weight: bold;
+}
+
+#round-length[hidden] {
+  display: none;
+}
+
+#round-s {
+  box-sizing: border-box;
+  width: 4.5em;
+  padding: 10px 8px;
+  border: 2px solid var(--panel-raised);
+  border-radius: 6px;
+  background: var(--panel-raised);
+  color: var(--cream);
+  font-size: inherit;
+  font-weight: inherit;
+  text-align: center;
+}
+
 #picker {
   width: min(720px, 90vw);
 }
@@ -972,6 +998,7 @@ body:has(#join[open]) #loading {
   max-width: 100%;
   margin: 0;
   overflow: hidden;
+  color: #e0b04a;
   font-size: 52px;
   line-height: 1.4;
   text-overflow: ellipsis;

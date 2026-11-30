@@ -38,7 +38,7 @@ const JUDGING_DELAY_MS: u64 = 3_000;
 const SEAT_HOLD_MS: u64 = 3_600_000;
 /// The real judging reveal's lengths, for the tests of it.
 const JUDGING_HOLD_MS: u64 = 500;
-const JUDGING_MAX_COUNT_MS: u64 = 3_300;
+const JUDGING_MAX_COUNT_MS: u64 = 3_700;
 const JUDGING_AFTER_MS: u64 = 500;
 const JUDGING_TAIL_MS: u64 = 1_500;
 /// A perfect cut's judging scene, the longest any player's takes.
@@ -1809,7 +1809,7 @@ fn step_until_results(
 fn a_debug_page_hears_the_debug_settings_and_a_page_without_debug_cannot_change_them() {
     let mut room = create_room();
     let mut alice = join_debug(&mut room, 1, "Alice", 0);
-    assert!(alice.take_messages().contains(&ServerMessage::Debug { round_s: 15, bots: 0, bot_latency_ms: 0 }));
+    assert!(alice.take_messages().contains(&ServerMessage::Debug { bots: 0, bot_latency_ms: 0 }));
     let mut bob = join(&mut room, 2, "Bob", 0);
     assert!(!bob.take_messages().iter().any(|message| matches!(message, ServerMessage::Debug { .. })));
     alice.take_messages();
@@ -1828,13 +1828,11 @@ fn only_the_host_changes_the_debug_settings_of_a_room_with_two_debug_pages() {
     bob.take_messages();
 
     send_debug(&mut room, &bob, DebugCommand::AddBot, 100);
-    send_debug(&mut room, &bob, DebugCommand::SetRoundLength { round_s: 10 }, 100);
-    assert!(matches!(bob.take_messages().as_slice(), [ServerMessage::Error { .. }, ServerMessage::Error { .. }]));
+    assert!(matches!(bob.take_messages().as_slice(), [ServerMessage::Error { .. }]));
     assert_eq!(alice.take_messages(), []);
 
     send_debug(&mut room, &alice, DebugCommand::AddBot, 200);
-    send_debug(&mut room, &alice, DebugCommand::SetRoundLength { round_s: 10 }, 200);
-    let debug = ServerMessage::Debug { round_s: 10, bots: 1, bot_latency_ms: 0 };
+    let debug = ServerMessage::Debug { bots: 1, bot_latency_ms: 0 };
     assert!(alice.take_messages().contains(&debug));
     assert!(bob.take_messages().contains(&debug), "the guest still hears the settings");
 }
@@ -1847,12 +1845,12 @@ fn a_debug_page_adds_bots_to_the_room_and_removes_the_newest() {
     send_debug(&mut room, &alice, DebugCommand::AddBot, 100);
     let messages = alice.take_messages();
     assert_eq!(find_members(&messages), build_members(&[(1, "Alice"), (FIRST_BOT, "Bot 1"), (FIRST_BOT + 1, "Bot 2")]));
-    assert!(messages.contains(&ServerMessage::Debug { round_s: 15, bots: 2, bot_latency_ms: 0 }));
+    assert!(messages.contains(&ServerMessage::Debug { bots: 2, bot_latency_ms: 0 }));
 
     send_debug(&mut room, &alice, DebugCommand::RemoveBot, 200);
     let messages = alice.take_messages();
     assert_eq!(find_members(&messages), build_members(&[(1, "Alice"), (FIRST_BOT, "Bot 1")]));
-    assert!(messages.contains(&ServerMessage::Debug { round_s: 15, bots: 1, bot_latency_ms: 0 }));
+    assert!(messages.contains(&ServerMessage::Debug { bots: 1, bot_latency_ms: 0 }));
 }
 
 #[test]
@@ -1926,7 +1924,7 @@ fn a_bots_latency_delays_its_ready_and_its_inputs_each_way() {
     let mut room = create_room();
     let mut alice = join_debug(&mut room, 1, "Alice", 0);
     send_debug(&mut room, &alice, DebugCommand::SetBotLatency { latency_ms: 500 }, 0);
-    assert!(alice.take_messages().contains(&ServerMessage::Debug { round_s: 15, bots: 0, bot_latency_ms: 500 }));
+    assert!(alice.take_messages().contains(&ServerMessage::Debug { bots: 0, bot_latency_ms: 500 }));
     send_debug(&mut room, &alice, DebugCommand::AddBot, 0);
     // The round message reaches the bot 500 ms late, and its ready the room 500 ms after that.
     start_round(&mut room, &alice, &[&alice], 1_000);
@@ -1946,24 +1944,26 @@ fn a_bots_latency_delays_its_ready_and_its_inputs_each_way() {
 }
 
 #[test]
-fn a_round_length_a_debug_page_sets_comes_with_the_pick_and_plays_from_the_next_round() {
+fn a_round_length_the_host_sets_comes_with_the_pick_and_plays_from_the_next_round() {
     let mut room = create_room();
-    let mut alice = join_debug(&mut room, 1, "Alice", 0);
+    let mut alice = join(&mut room, 1, "Alice", 0);
+    let mut bob = join(&mut room, 2, "Bob", 0);
     claim_host(&mut room, &alice, HOST_PASSWORD);
     pick(&mut room, &alice, CAKE);
     alice.take_messages();
-    send_debug(&mut room, &alice, DebugCommand::SetRoundLength { round_s: 10 }, 100);
-    assert_eq!(
-        alice.take_messages(),
-        [
-            ServerMessage::Pick { cake: CAKE.into(), is_random: false, round_ticks: 600 },
-            ServerMessage::Debug { round_s: 10, bots: 0, bot_latency_ms: 0 }
-        ]
-    );
-    send_debug(&mut room, &alice, DebugCommand::SetRoundLength { round_s: 0 }, 100);
+    bob.take_messages();
+    room.on_event(RoomEvent::SetRoundLength { connection: bob.connection, round_s: 10 }, 50);
+    assert!(matches!(bob.take_messages().as_slice(), [ServerMessage::Error { .. }]));
+    assert_eq!(alice.take_messages(), []);
+
+    room.on_event(RoomEvent::SetRoundLength { connection: alice.connection, round_s: 10 }, 100);
+    let pick = ServerMessage::Pick { cake: CAKE.into(), is_random: false, round_ticks: 600 };
+    assert_eq!(bob.take_messages(), std::slice::from_ref(&pick));
+    assert_eq!(alice.take_messages(), std::slice::from_ref(&pick));
+    room.on_event(RoomEvent::SetRoundLength { connection: alice.connection, round_s: 0 }, 100);
     assert!(matches!(alice.take_messages().as_slice(), [ServerMessage::Error { .. }]));
 
     room.on_event(RoomEvent::Start { connection: alice.connection }, 200);
-    let players = build_members(&[(1, "Alice")]);
+    let players = build_members(&[(1, "Alice"), (2, "Bob")]);
     assert!(alice.take_messages().contains(&ServerMessage::Round { cake: CAKE.into(), round_ticks: 600, players }));
 }

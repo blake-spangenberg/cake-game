@@ -61,7 +61,7 @@ pub enum ClientMessage {
     AddBot,
     /// From a `?debug` page: removes the newest bot, which a round in progress keeps as a leaver.
     RemoveBot,
-    /// From a `?debug` page: sets the length of the rounds started from now on, in seconds.
+    /// From the host in the lobby: sets the length of the rounds started from now on, in seconds.
     SetRoundLength { round_s: u32 },
     /// From a `?debug` page: sets how long each message between a bot and the room takes, each way.
     SetBotLatency { latency_ms: u32 },
@@ -130,8 +130,8 @@ pub enum ServerMessage {
     /// A message the room refused.
     Error { message: String },
     /// The room's debug settings, to `?debug` pages only, on joining and whenever one changes: the
-    /// next round's length, how many bots are in the room, and their latency each way.
-    Debug { round_s: u32, bots: u32, bot_latency_ms: u32 },
+    /// how many bots are in the room, and their latency each way.
+    Debug { bots: u32, bot_latency_ms: u32 },
 }
 
 /// `ticks` stepped with the same `input`.

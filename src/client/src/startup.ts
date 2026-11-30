@@ -143,7 +143,6 @@ export const debugPanel =
     ? new DebugPanel({
         onAddBot: () => room.getNet()?.sendAddBot(),
         onRemoveBot: () => room.getNet()?.sendRemoveBot(),
-        onSetRoundLength: (roundS) => room.getNet()?.sendSetRoundLength(roundS),
         onSetBotLatency: (latencyMs) => room.getNet()?.sendSetBotLatency(latencyMs),
         onSetOwnLatency: setSimulatedLatencyMs,
       })
@@ -153,6 +152,7 @@ if (lobby && room) {
   lobby.registerActions({
     onClaimHost: (password) => room.getNet()?.sendClaimHost(password),
     onPick: (cake) => room.getNet()?.sendPick(cake),
+    onSetRoundLength: (roundS) => room.getNet()?.sendSetRoundLength(roundS),
     onStart: () => {
       roundTimer?.start(performance.now());
       room.getNet()?.sendStart();

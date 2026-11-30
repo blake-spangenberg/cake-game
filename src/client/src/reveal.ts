@@ -19,13 +19,13 @@ export interface RevealScene {
 /** The offline practice's own cut, revealed once the knife has settled in it, counting as long as a judged one. */
 const OWN_HOLD_S = 0.3;
 const OWN_MIN_COUNT_S = 1.5;
-const OWN_MAX_COUNT_S = 3.3;
+const OWN_MAX_COUNT_S = 3.7;
 /** The share of a count that climbs from 0 up to its last `FINISH_G` grams. */
 const CLIMB_SHARE = 1 / 6;
 const FINISH_G = 15;
 /**
  * How long each of the finish's grams takes against the one after it. The last gram takes about a
- * fifth of the count, 0.66 s of a perfect cut's 3.3 s.
+ * fifth of the count.
  */
 const FINISH_RATIO = 0.7647;
 /** Halvings that find a climb's starting speed to a double's precision. */

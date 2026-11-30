@@ -38,6 +38,9 @@ export interface Standing {
   has_touched: boolean;
 }
 
+/** The simulation's ticks in a second, which `main.ts` checks against the wasm's, for a page that shows a round's length before the wasm loads. */
+export const TICKS_PER_S = 60;
+
 /** The next round's cake, always a real one, its length, and whether the host picked Random, which the server settled on it. */
 export type PickMessage = { type: "pick"; cake: string; is_random: boolean; round_ticks: number };
 
@@ -270,7 +273,7 @@ export class Net {
     this.sendJson({ type: "remove_bot" });
   }
 
-  /** From a `?debug` page: sets the length of the rounds started from now on. */
+  /** From the host in the lobby: sets the length of the rounds started from now on. */
   sendSetRoundLength(roundS: number): void {
     this.sendJson({ type: "set_round_length", round_s: roundS });
   }

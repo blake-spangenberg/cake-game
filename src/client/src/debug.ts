@@ -1,7 +1,7 @@
 /**
  * What a page opened with `?debug` adds, for developing and testing the game: the lobby's debug
- * controls, which for the host alone add and remove the room's bots and set its rounds' length
- * and its bots' latency, and for every page set its own latency, and a timer counting up from
+ * controls, which for the host alone add and remove the room's bots and set their latency, and
+ * for every page set its own latency, and a timer counting up from
  * Start until the results show. The fps readout is `fpsMeter.ts`.
  */
 
@@ -10,7 +10,6 @@ export const IS_DEBUG_PAGE = new URLSearchParams(location.search).has("debug");
 
 /** The room's debug settings, as the server sends them to `?debug` pages. */
 export interface DebugSettings {
-  round_s: number;
   bots: number;
   bot_latency_ms: number;
 }
@@ -19,7 +18,6 @@ export interface DebugSettings {
 export interface DebugActions {
   onAddBot(): void;
   onRemoveBot(): void;
-  onSetRoundLength(roundS: number): void;
   onSetBotLatency(latencyMs: number): void;
   onSetOwnLatency(latencyMs: number): void;
 }
@@ -33,7 +31,6 @@ export class DebugPanel {
   /** The room-wide controls, which the server accepts only from the host. */
   private readonly hostControls = document.createElement("div");
   private readonly botCount = document.createElement("span");
-  private readonly roundS = buildNumberInput(1, 600);
   private readonly botLatencyMs = buildNumberInput(0, 10_000);
   private readonly ownLatencyMs = buildNumberInput(0, 10_000);
 
@@ -44,18 +41,16 @@ export class DebugPanel {
     addBot.id = "add-bot";
     removeBot.id = "remove-bot";
     this.botCount.id = "bot-count";
-    this.roundS.id = "round-s";
     this.botLatencyMs.id = "bot-latency-ms";
     this.ownLatencyMs.id = "own-latency-ms";
     this.ownLatencyMs.value = "0";
-    onNumberChange(this.roundS, (value) => actions.onSetRoundLength(value));
     onNumberChange(this.botLatencyMs, (value) => actions.onSetBotLatency(value));
     onNumberChange(this.ownLatencyMs, (value) => actions.onSetOwnLatency(value));
     const bots = document.createElement("p");
     bots.append("Bots: ", this.botCount, " ", addBot, " ", removeBot);
     this.hostControls.className = "host-controls";
     this.hostControls.hidden = true;
-    this.hostControls.append(bots, buildLabeled("Round length, s", this.roundS), buildLabeled("Bot latency, ms each way", this.botLatencyMs));
+    this.hostControls.append(bots, buildLabeled("Bot latency, ms each way", this.botLatencyMs));
     this.section.append(
       Object.assign(document.createElement("h2"), { textContent: "Debug" }),
       this.hostControls,
@@ -74,12 +69,7 @@ export class DebugPanel {
   /** Shows the room's settings, unless the player is typing a new value into that box. */
   showSettings(settings: DebugSettings): void {
     this.botCount.textContent = String(settings.bots);
-    for (const [input, value] of [
-      [this.roundS, settings.round_s],
-      [this.botLatencyMs, settings.bot_latency_ms],
-    ] as const) {
-      if (document.activeElement !== input) input.value = String(value);
-    }
+    if (document.activeElement !== this.botLatencyMs) this.botLatencyMs.value = String(settings.bot_latency_ms);
   }
 }
 

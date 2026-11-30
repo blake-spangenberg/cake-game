@@ -38,7 +38,7 @@ const BOT_ID_BASE: PlayerId = 1 << 30;
 /// The most members, pages and bots together, a room may hold for a bot to be added, as many as
 /// a round holds. A page joining is never refused by it.
 const MAX_MEMBERS_FOR_BOT: usize = 16;
-/// The round lengths, in seconds, a `?debug` page may set.
+/// The round lengths, in seconds, the host may set.
 const ROUND_S_RANGE: std::ops::RangeInclusive<u32> = 1..=600;
 /// The most latency each way a `?debug` page may give the bots, in milliseconds.
 const MAX_BOT_LATENCY_MS: u32 = 10_000;
@@ -105,7 +105,7 @@ impl Default for RoomConfig {
             judging_delay_ms: 3_000,
             judging_hold_ms: 500,
             judging_min_count_ms: 1_500,
-            judging_max_count_ms: 3_300,
+            judging_max_count_ms: 3_700,
             judging_after_ms: 500,
             judging_tail_ms: 1_500,
         }
@@ -199,6 +199,12 @@ pub enum RoomEvent {
         tick: u32,
         hash: u64,
     },
+    /// The host's change of the length, in seconds, of the rounds started from now on, refused
+    /// from anyone else and outside the lobby.
+    SetRoundLength {
+        connection: ConnectionId,
+        round_s: u32,
+    },
     /// A change to the room's debug settings, refused from a page not opened with `?debug` and from any but the host.
     Debug {
         connection: ConnectionId,
@@ -213,8 +219,6 @@ pub enum DebugCommand {
     AddBot,
     /// Removes the newest bot, which a round in progress keeps as a leaver.
     RemoveBot,
-    /// Sets the length of the rounds started from now on, in seconds.
-    SetRoundLength { round_s: u32 },
     /// Sets how long each message between a bot and the room takes, each way.
     SetBotLatency { latency_ms: u32 },
 }
@@ -227,6 +231,7 @@ impl RoomEvent {
             | Self::ClaimHost { connection, .. }
             | Self::Pick { connection, .. }
             | Self::Start { connection }
+            | Self::SetRoundLength { connection, .. }
             | Self::ReturnToLobby { connection }
             | Self::Ready { connection }
             | Self::Input { connection, .. }
@@ -459,6 +464,10 @@ impl Room {
             RoomEvent::Start { .. } => {
                 self.touch(id, now_ms);
                 self.start_loading(id, now_ms);
+            }
+            RoomEvent::SetRoundLength { round_s, .. } => {
+                self.touch(id, now_ms);
+                self.set_round_length(id, round_s);
             }
             RoomEvent::ReturnToLobby { .. } => {
                 self.touch(id, now_ms);
@@ -776,12 +785,29 @@ impl Room {
 
     fn validate_host_in_lobby(&self, id: PlayerId) -> Result<(), String> {
         if self.host != Some(id) {
-            return Err("only the host can pick the cake or start a round".to_string());
+            return Err("only the host can pick the cake, set the round's length, or start a round".to_string());
         }
         if !matches!(self.phase, Phase::Lobby) {
             return Err("a round is already on".to_string());
         }
         Ok(())
+    }
+
+    fn set_round_length(&mut self, id: PlayerId, round_s: u32) {
+        let player = &self.players[&id];
+        if let Err(message) = self.validate_host_in_lobby(id) {
+            send(player, &ServerMessage::Error { message });
+            return;
+        }
+        if !ROUND_S_RANGE.contains(&round_s) {
+            let message = format!("a round of {round_s} s is outside {ROUND_S_RANGE:?} s");
+            send(player, &ServerMessage::Error { message });
+            return;
+        }
+        self.config.round_ticks = round_s * TICKS_PER_S;
+        eprintln!("{} (#{id}) set the round length to {round_s} s", player.seat.name);
+        // Every page builds the pick ahead for the round's length, so it builds it again.
+        self.broadcast(&self.build_pick_message());
     }
 
     fn settle_random_pick(&self) -> Pick {
@@ -1026,19 +1052,6 @@ impl Room {
                 self.add_bot(&name, id, now_ms);
             }
             DebugCommand::RemoveBot => self.remove_bot(&name, id),
-            DebugCommand::SetRoundLength { round_s } => {
-                if !ROUND_S_RANGE.contains(&round_s) {
-                    let message = format!("a round of {round_s} s is outside {ROUND_S_RANGE:?} s");
-                    send(&self.players[&id], &ServerMessage::Error { message });
-                    return;
-                }
-                self.config.round_ticks = round_s * TICKS_PER_S;
-                eprintln!("{name} (#{id}) set the round length to {round_s} s");
-                // Every page builds the pick ahead for the round's length, so it builds it again.
-                if matches!(self.phase, Phase::Lobby) {
-                    self.broadcast(&self.build_pick_message());
-                }
-            }
             DebugCommand::SetBotLatency { latency_ms } => {
                 if latency_ms > MAX_BOT_LATENCY_MS {
                     let message = format!("a bot latency of {latency_ms} ms is over {MAX_BOT_LATENCY_MS} ms");
@@ -1125,11 +1138,7 @@ impl Room {
 
     #[expect(clippy::cast_possible_truncation, reason = "a room's bots fit u32, and the latency is capped")]
     const fn build_debug_message(&self) -> ServerMessage {
-        ServerMessage::Debug {
-            round_s: self.config.round_ticks / TICKS_PER_S,
-            bots: self.bots.len() as u32,
-            bot_latency_ms: self.bot_latency_ms as u32,
-        }
+        ServerMessage::Debug { bots: self.bots.len() as u32, bot_latency_ms: self.bot_latency_ms as u32 }
     }
 
     /// Player `id`'s replay, while the round is in play.

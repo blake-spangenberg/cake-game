@@ -1,5 +1,5 @@
 import { CAKES, CAKE_KINDS, type CakeEntry } from "./cakes";
-import { MAX_NAME_LEN, type Member, type PickMessage, type Profile, RANDOM_CAKE, type ResultsMessage, type RoomMessage } from "./net";
+import { MAX_NAME_LEN, type Member, type PickMessage, type Profile, RANDOM_CAKE, type ResultsMessage, type RoomMessage, TICKS_PER_S } from "./net";
 import { DEFAULT_STANDUP_PREFERENCE, isActive, loadProfile, saveProfile } from "./profile";
 import { buildRules } from "./rules";
 import { buildMedal, buildSpan, buildStandingRow, findShownPlace } from "./standings";
@@ -45,6 +45,7 @@ function hideFatal(): void {
 export interface LobbyActions {
   onClaimHost(password: string): void;
   onPick(cake: string): void;
+  onSetRoundLength(roundS: number): void;
   onStart(): void;
   onReturnToLobby(): void;
 }
@@ -64,6 +65,8 @@ export class Lobby {
   private readonly leaderboard = document.querySelector<HTMLOListElement>("#leaderboard")!;
   private readonly standupOrder = document.querySelector<HTMLOListElement>("#standup-order")!;
   private readonly pickButton = document.querySelector<HTMLButtonElement>("#pick-cake")!;
+  private readonly roundLength = document.querySelector<HTMLLabelElement>("#round-length")!;
+  private readonly roundSInput = document.querySelector<HTMLInputElement>("#round-s")!;
   private readonly startButton = document.querySelector<HTMLButtonElement>("#start")!;
   private readonly returnButton = document.querySelector<HTMLButtonElement>("#return-to-lobby")!;
   private readonly claimButton = document.querySelector<HTMLButtonElement>("#claim-host")!;
@@ -88,7 +91,7 @@ export class Lobby {
     this.claimButton.addEventListener("click", () => this.openClaim());
     document.querySelector("#claim-cancel")!.addEventListener("click", () => this.claim.close());
     this.joinDialog.addEventListener("cancel", (event) => event.preventDefault());
-    for (const dialog of [this.claim, this.joinDialog]) stopKeys(dialog);
+    for (const element of [this.claim, this.joinDialog, this.roundLength]) stopKeys(element);
     this.nameInput.maxLength = MAX_NAME_LEN;
     this.nameInput.addEventListener("input", () => (this.nameTaken.hidden = true));
     this.scrumUpdateBox.addEventListener("change", () => this.syncStandupPreference());
@@ -97,6 +100,12 @@ export class Lobby {
   /** Has the lobby's buttons ask the server through `actions`. The buttons show only in a room. */
   registerActions(actions: LobbyActions): void {
     this.pickButton.addEventListener("click", () => this.openPicker());
+    this.roundSInput.addEventListener("change", () => {
+      const roundS = this.roundSInput.valueAsNumber;
+      const isValid = Number.isInteger(roundS) && roundS >= Number(this.roundSInput.min) && roundS <= Number(this.roundSInput.max);
+      if (isValid) actions.onSetRoundLength(roundS);
+      else this.showRoundLength();
+    });
     this.startButton.addEventListener("click", () => {
       this.startButton.disabled = true;
       actions.onStart();
@@ -188,9 +197,10 @@ export class Lobby {
     this.syncControls();
   }
 
-  /** Follows the next round's cake, which the host's button names and the picker marks. */
+  /** Follows the next round's cake, which the host's button names and the picker marks, and its length, which the host's box shows. */
   showPick(pick: PickMessage): void {
     this.pick = pick;
+    this.showRoundLength();
     const selected = pick.is_random ? RANDOM_CAKE : pick.cake;
     for (const tile of this.tiles.querySelectorAll<HTMLButtonElement>(".cake-tile")) tile.ariaPressed = String(tile.dataset.cake === selected);
     this.pickButton.textContent = `Cake: ${pick.is_random ? "Random" : CAKES.find((cake) => cake.id === pick.cake)!.name}`;
@@ -226,6 +236,11 @@ export class Lobby {
     showFatal(error);
   }
 
+  /** Shows the next round's length in the host's box, unless the host is typing a new one. */
+  private showRoundLength(): void {
+    if (this.pick && document.activeElement !== this.roundSInput) this.roundSInput.value = String(this.pick.round_ticks / TICKS_PER_S);
+  }
+
   /** Grays out and disables the standup preference for a player without a scrum update. */
   private syncStandupPreference(): void {
     this.standupPreference.disabled = !this.scrumUpdateBox.checked;
@@ -246,6 +261,7 @@ export class Lobby {
     this.lobbyScreen.hidden = isResults;
     this.tally.hidden = !isResults;
     this.pickButton.hidden = !(isLobby && this.isHost());
+    this.roundLength.hidden = this.pickButton.hidden;
     this.startButton.hidden = this.pickButton.hidden;
     this.returnButton.hidden = !(isResults && this.isHost());
     this.claimButton.hidden = !(isLobby || isResults) || this.isHost();
@@ -281,9 +297,9 @@ export class Lobby {
   }
 }
 
-/** Keeps typing in `dialog` from reaching the camera's arrow-key and WASD swing, which listens on the window. */
-function stopKeys(dialog: HTMLDialogElement): void {
-  for (const type of ["keydown", "keyup"]) dialog.addEventListener(type, (event) => event.stopPropagation());
+/** Keeps typing in `element` from reaching the camera's arrow-key and WASD swing, which listens on the window. */
+function stopKeys(element: HTMLElement): void {
+  for (const type of ["keydown", "keyup"]) element.addEventListener(type, (event) => event.stopPropagation());
 }
 
 function buildTile(id: string, name: string, art: HTMLElement): HTMLButtonElement {

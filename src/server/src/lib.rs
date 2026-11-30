@@ -405,9 +405,7 @@ fn to_control_event(connection: ConnectionId, parsed: ClientMessage) -> Option<R
         },
         ClientMessage::AddBot => Some(RoomEvent::Debug { connection, command: DebugCommand::AddBot }),
         ClientMessage::RemoveBot => Some(RoomEvent::Debug { connection, command: DebugCommand::RemoveBot }),
-        ClientMessage::SetRoundLength { round_s } => {
-            Some(RoomEvent::Debug { connection, command: DebugCommand::SetRoundLength { round_s } })
-        }
+        ClientMessage::SetRoundLength { round_s } => Some(RoomEvent::SetRoundLength { connection, round_s }),
         ClientMessage::SetBotLatency { latency_ms } => {
             Some(RoomEvent::Debug { connection, command: DebugCommand::SetBotLatency { latency_ms } })
         }

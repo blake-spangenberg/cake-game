@@ -9,7 +9,7 @@ import { FpsMeter } from "./fpsMeter";
 import { waitFrames } from "./frames";
 import { Judging } from "./judging";
 import { type Screen, setLoadingShown } from "./lobby";
-import { type JudgingMessage, type Member, type Net, RANDOM_CAKE, type ResultsMessage, type ResumeMessage, type ServerMessage } from "./net";
+import { type JudgingMessage, type Member, type Net, RANDOM_CAKE, type ResultsMessage, type ResumeMessage, type ServerMessage, TICKS_PER_S } from "./net";
 import { buildLibrariesList } from "./libraries";
 import { Opponents } from "./opponents";
 import { Orbit } from "./orbit";
@@ -44,6 +44,7 @@ const ROOM_SHOWN_FRAMES = 3;
 
 await init();
 const layout = get_layout();
+if (layout.ticks_per_s !== TICKS_PER_S) throw new Error(`the wasm ticks ${layout.ticks_per_s} a second, not ${TICKS_PER_S}`);
 // Started at once, so it is ready by the join.
 const propAssets = fetchPropAssets(layout);
 /** Development rounds and practice while waiting for an online round have no time limit. An online round takes the server's. */
@@ -802,6 +803,7 @@ function onFrame(nowMs: number): void {
   requestAnimationFrame(onFrame);
   if (nowMs + 1 < nextFrameMs) return;
   nextFrameMs = Math.max(nextFrameMs + frameMs, nowMs);
+  const workStartMs = performance.now();
   const elapsedMs = nowMs - lastFrameMs;
   lastFrameMs = nowMs;
   stepSimulation(elapsedMs, nowMs);
@@ -821,7 +823,7 @@ function onFrame(nowMs: number): void {
   scene.render();
   const net = room?.getNet();
   if (net) opponents!.render(nowMs, net.poses);
-  fpsMeter?.record(nowMs, elapsedMs);
+  fpsMeter?.record(nowMs, elapsedMs, performance.now() - workStartMs);
   roundTimer?.update(nowMs);
   const pixelRatio = resolution.record(nowMs, elapsedMs);
   if (pixelRatio !== null) scene.setPixelRatio(pixelRatio);
