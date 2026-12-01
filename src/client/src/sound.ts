@@ -56,6 +56,8 @@ interface Cue {
 }
 
 let output: Output = { kind: "locked" };
+/** Whether the page rests on the lobby, where its output stays suspended. */
+let isOutputResting = false;
 /** The voices, none until they have loaded, or ever where audio is unavailable. */
 let voices: Record<Voice, LoadedVoice> | null = null;
 /** When each opponent chop voice in use ends, on the output's clock. */
@@ -216,10 +218,36 @@ function syncCues(): void {
   }
 }
 
-/** Opens the output on the first input, and resumes it on any later one if the browser stopped it. */
+/**
+ * Suspends the output while the page rests on the lobby, and resumes it as the page leaves, ahead
+ * of the round's first sound: a running output with nothing to play keeps the audio device and
+ * the page's audio thread awake, about 3% of a core.
+ */
+export function setSoundResting(isResting: boolean): void {
+  if (isResting === isOutputResting) return;
+  isOutputResting = isResting;
+  if (output.kind !== "open") return;
+  if (isResting) suspendOutput(output);
+  else resumeOutputAfterRest(output);
+}
+
+function suspendOutput(open: Output & { kind: "open" }): void {
+  open.context.suspend().catch((error: unknown) => console.error("suspending the page's audio failed, so it keeps running:", error));
+}
+
+/** A resume without a click that the browser refuses leaves the output suspended, to resume on the player's next input as after the browser stops it. */
+function resumeOutputAfterRest(open: Output & { kind: "open" }): void {
+  if (open.context.state === "running") return;
+  open.context.resume().catch((error: unknown) => {
+    console.error("resuming the page's audio after its rest failed, so it waits for a click:", error);
+    showSoundNote(true);
+  });
+}
+
+/** Opens the output on the first input, and resumes it on any later one if the browser stopped it, never while the page rests. */
 function onInput(): void {
   if (output.kind === "locked") output = openOutput();
-  if (output.kind !== "open" || output.context.state === "running") return;
+  if (output.kind !== "open" || isOutputResting || output.context.state === "running") return;
   const stopped = output;
   stopped.context.resume().catch((error: unknown) => {
     console.error("resuming the page's audio failed, so the game stays silent:", error);
@@ -239,15 +267,17 @@ function openOutput(): Exclude<Output, { kind: "locked" }> {
   }
   let hasRun = context.state === "running";
   context.addEventListener("statechange", () => {
-    // The page never stops its own output, so a running output that stops was stopped by the
-    // browser, as some do in a background tab, until an input resumes it.
+    // Outside its rest the page never stops its own output, so a running output that stops was
+    // stopped by the browser, as some do in a background tab, until an input resumes it.
     hasRun ||= context.state === "running";
-    showSoundNote(hasRun && context.state !== "running" && context.state !== "closed");
+    showSoundNote(hasRun && !isOutputResting && context.state !== "running" && context.state !== "closed");
     syncCues();
   });
   // Runs from the next statechange, since an output running already fires none.
   queueMicrotask(syncCues);
-  return { kind: "open", context, buses: buildBuses(context) };
+  const opened = { kind: "open", context, buses: buildBuses(context) } as const;
+  if (isOutputResting) suspendOutput(opened);
+  return opened;
 }
 
 function showSoundNote(isShown: boolean): void {

@@ -19,7 +19,7 @@ import { AdaptiveResolution } from "./resolution";
 import { buildOwnScene, calcRevealFrame } from "./reveal";
 import { CakePreloader, freeRoundCake } from "./roundCakes";
 import { type PickKind, Scene } from "./scene";
-import { RoundSounds, playChop, playLastCutWhistle } from "./sound";
+import { RoundSounds, playChop, playLastCutWhistle, setSoundResting } from "./sound";
 import { formatScore } from "./standings";
 import { debugPanel, lobby, room, roundTimer, serverUrl } from "./startup";
 import { stepThrowawayWorld } from "./warmup";
@@ -118,6 +118,8 @@ let roundStarts = 0;
 let lagMs = 0;
 let lastFrameMs = performance.now();
 let nextFrameMs = lastFrameMs;
+/** Whether a frame is queued: not while the lobby rests, which draws nothing and wakes by `syncRest`. */
+let isFrameQueued = false;
 let myId = 0;
 /** The steps of this player's own world, when this page reopened into its seat mid-round, for the round's load to play back. */
 let resumed: ResumeMessage | null = null;
@@ -565,6 +567,7 @@ function onServerMessage(message: ServerMessage): void {
       console.error(`server: ${message.message}`);
       break;
   }
+  syncRest();
 }
 
 function findCake(id: string): CakeEntry {
@@ -713,8 +716,7 @@ function showResults(results: ResultsMessage): void {
  * "Loading..." while the round it is in or watches has no cake yet, Again for offline practice,
  * `Cut!` to anyone but a spectator, and the countdown and the cake's credit only with the round.
  */
-function syncOverlays(nowMs: number): void {
-  const screen = findScreen();
+function syncOverlays(nowMs: number, screen: Screen): void {
   if (lobby) lobby.setScreen(screen);
   else setLoadingShown(screen === "loading");
   const isRoundShown = screen === "round" || screen === "rules";
@@ -789,6 +791,7 @@ function leaveRoom(): void {
   roundSounds.close();
   preloader.drop();
   online = { kind: "practice" };
+  syncRest();
 }
 
 /** Leaves the room once the player has gone an hour without input, and asks for their name and preference again to rejoin. */
@@ -799,8 +802,33 @@ async function rejoinAfterInactivity(): Promise<void> {
   room!.connect(await lobby!.askProfile());
 }
 
-function onFrame(nowMs: number): void {
+/**
+ * Rests the page's sound on the lobby and wakes its frame loop from it. Whatever changes what
+ * `findScreen` answers while the lobby shows, a server message or leaving the room, must call
+ * this, or the page stays on it. The sound rests here and not in the loop, which a background tab
+ * never runs.
+ */
+function syncRest(): void {
+  setSoundResting(findScreen() === "lobby");
+  if (isFrameQueued) return;
+  lastFrameMs = performance.now();
+  queueFrame();
+}
+
+function queueFrame(): void {
+  isFrameQueued = true;
   requestAnimationFrame(onFrame);
+}
+
+/** The lobby and the results cover the canvas with an opaque panel, so they draw no frames and a resting page spends no power on the scene. */
+function onFrame(nowMs: number): void {
+  isFrameQueued = false;
+  const screen = findScreen();
+  if (screen === "lobby") {
+    syncOverlays(nowMs, screen);
+    return;
+  }
+  queueFrame();
   if (nowMs + 1 < nextFrameMs) return;
   nextFrameMs = Math.max(nextFrameMs + frameMs, nowMs);
   const workStartMs = performance.now();
@@ -819,7 +847,7 @@ function onFrame(nowMs: number): void {
   }
   cutButton.disabled = cutting !== null || !game.is_cut_through() || isCatchingUp(nowMs);
   scene.setHighlight(isInputLive() ? controls.findHighlightKind() : null);
-  syncOverlays(nowMs);
+  syncOverlays(nowMs, screen);
   scene.render();
   const net = room?.getNet();
   if (net) opponents!.render(nowMs, net.poses);
@@ -847,7 +875,7 @@ picker.addEventListener("change", () => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) letGo(performance.now());
 });
-requestAnimationFrame(onFrame);
+queueFrame();
 room?.handOver({ onMessage: (message, heldMs) => onServerMessage(ageMessage(message, heldMs)), onLost });
 if (room) watchActivity(() => void rejoinAfterInactivity());
 // Online, nothing steps a world before the first round, so the lobby's wait compiles the tick.
