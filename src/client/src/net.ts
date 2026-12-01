@@ -15,6 +15,8 @@ const POSE_FLAG_CUT = 1 << 1;
 
 /** The server's `MAX_NAME_LEN`, the most characters a name may have; a server test keeps the two equal. */
 export const MAX_NAME_LEN = 24;
+/** The server's `ROUND_CAPACITY`, the most members a round holds; a server test keeps the two equal. */
+export const ROUND_CAPACITY = 16;
 /** The cake a host picks for one the server settles at random. */
 export const RANDOM_CAKE = "random";
 

@@ -19,7 +19,7 @@ use cake_server::protocol::{
     ClientMessage, Member, POSE_FLAG_CUT, POSE_FLAG_HOLDING, POSE_RECORD_SIZE, PhaseName, PlayerId, ServerMessage,
     Standing, encode_input_frame,
 };
-use cake_server::room::{HOST_PASSWORD, Room, RoomConfig};
+use cake_server::room::{HOST_PASSWORD, ROUND_CAPACITY, Room, RoomConfig};
 use cake_server::{
     MAX_MESSAGE_SIZE, MAX_NAME_LEN, NameError, PreferenceOutOfRange, TEXT_MESSAGE_BURST, TEXT_MESSAGES_PER_S, serve,
     validate_name, validate_standup_preference,
@@ -552,6 +552,13 @@ fn standup_preferences_run_from_0_to_1_inclusive() {
     assert_eq!(validate_standup_preference(1.0), Ok(1.0));
     assert_eq!(validate_standup_preference(-0.01), Err(PreferenceOutOfRange));
     assert_eq!(validate_standup_preference(1.01), Err(PreferenceOutOfRange));
+}
+
+/// The lobby's player count shows the client's copy of the round's capacity.
+#[test]
+fn the_client_counts_players_against_the_rooms_capacity() {
+    let net_ts = include_str!("../../client/src/net.ts");
+    assert!(net_ts.contains(&format!("export const ROUND_CAPACITY = {ROUND_CAPACITY};")));
 }
 
 /// The name field caps typing at the client's copy of the limit, so a name the server would refuse

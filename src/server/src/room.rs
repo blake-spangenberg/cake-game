@@ -35,9 +35,11 @@ const POSE_INTERVAL_STEPS: u32 = 2;
 const MAX_HELD_TICKS_PER_STEP: u32 = 30;
 /// Bot ids count up from just past this, far above any connection's, so the two never meet.
 const BOT_ID_BASE: PlayerId = 1 << 30;
-/// The most members, pages and bots together, a room may hold for a bot to be added, as many as
-/// a round holds. A page joining is never refused by it.
-const MAX_MEMBERS_FOR_BOT: usize = 16;
+/// The most members, pages and bots together, a room may hold for a bot to be added.
+///
+/// As many as a round holds. A page joining is never refused by it. The lobby shows it beside the
+/// member count, and a server test keeps the client's copy equal.
+pub const ROUND_CAPACITY: usize = 16;
 /// The round lengths, in seconds, the host may set.
 const ROUND_S_RANGE: std::ops::RangeInclusive<u32> = 1..=600;
 /// The most latency each way a `?debug` page may give the bots, in milliseconds.
@@ -1044,8 +1046,8 @@ impl Room {
         let name = player.seat.name.clone();
         match command {
             DebugCommand::AddBot => {
-                if self.players.len() + self.bots.len() >= MAX_MEMBERS_FOR_BOT {
-                    let message = format!("a bot joins only a room of under {MAX_MEMBERS_FOR_BOT} members");
+                if self.players.len() + self.bots.len() >= ROUND_CAPACITY {
+                    let message = format!("a bot joins only a room of under {ROUND_CAPACITY} members");
                     send(&self.players[&id], &ServerMessage::Error { message });
                     return;
                 }

@@ -1,5 +1,5 @@
 import { CAKES, CAKE_KINDS, type CakeEntry } from "./cakes";
-import { MAX_NAME_LEN, type Member, type PickMessage, type Profile, RANDOM_CAKE, type ResultsMessage, type RoomMessage, TICKS_PER_S } from "./net";
+import { MAX_NAME_LEN, type Member, type PickMessage, type Profile, RANDOM_CAKE, ROUND_CAPACITY, type ResultsMessage, type RoomMessage, TICKS_PER_S } from "./net";
 import { DEFAULT_STANDUP_PREFERENCE, isActive, loadProfile, saveProfile } from "./profile";
 import { buildRules } from "./rules";
 import { buildMedal, buildSpan, buildStandingRow, findShownPlace } from "./standings";
@@ -61,6 +61,7 @@ export class Lobby {
   private readonly panel = document.querySelector<HTMLElement>("#lobby")!;
   private readonly lobbyScreen = document.querySelector<HTMLElement>("#lobby-screen")!;
   private readonly tally = document.querySelector<HTMLElement>("#tally")!;
+  private readonly playersHeading = document.querySelector<HTMLElement>("#lobby-players h2")!;
   private readonly players = document.querySelector<HTMLUListElement>("#players")!;
   private readonly leaderboard = document.querySelector<HTMLOListElement>("#leaderboard")!;
   private readonly standupOrder = document.querySelector<HTMLOListElement>("#standup-order")!;
@@ -191,6 +192,7 @@ export class Lobby {
     this.myId = myId;
     if (room.phase === "lobby") this.hasResults = false;
     if (room.host === myId) this.claim.close();
+    this.playersHeading.textContent = `Players (${room.members.length}/${ROUND_CAPACITY})`;
     this.players.replaceChildren(...room.members.map((member) => this.buildPlayer(member, room.host)));
     this.startButton.disabled = false;
     this.returnButton.disabled = false;
