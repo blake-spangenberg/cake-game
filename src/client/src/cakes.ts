@@ -49,6 +49,7 @@ export const CAKES: readonly CakeEntry[] = [
   { id: "2e9082cfd8c444d9b3b1b20821a0e101", name: "Duck", kind: "Animals", author: "darwinmuseum.ru", license: "CC BY-NC 4.0", repair: ["--trim-below", "0.29"] },
   { id: "1ca90c233cfd4fa0bd52077b37efde97", name: "Conch Shell", kind: "Nature", author: "jblock", license: "CC BY 4.0", repair: ["--hollow", "0.006", "0.006", "--inside-color", "176", "122", "104", "--max-triangles", "80000"] },
   { id: "c8c3f307e93f4c829d579d1b369e6b02", name: "Camera", kind: "Gadgets", author: "Santy", license: "CC BY 4.0", repair: ["--recolor", "200", "0.5", "0.45", "--size-m", "0.235"] },
+  { id: "2859a3fdb9a9423aafe0b031af8ffa81", name: "Squirrel", kind: "Figures", author: "hideyoshi_0715", license: "CC BY 4.0" },
 ];
 
 /** The license deeds a credit links to, by the name it shows. */
