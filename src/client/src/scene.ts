@@ -119,6 +119,8 @@ export class Scene {
   private framesUntilWarm = WARM_DELAY_FRAMES;
   private viewShiftPx = 0;
   private isViewRaised = true;
+  /** Drawn pixels per CSS pixel, which the canvas takes on at its next draw. */
+  private pixelRatio = 1;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -444,14 +446,16 @@ export class Scene {
 
   /** Draws `ratio` pixels per CSS pixel from the next frame. */
   setPixelRatio(ratio: number): void {
-    this.renderer.setPixelRatio(ratio);
+    this.pixelRatio = ratio;
   }
 
+  /** Resizing the canvas clears it, so only the draw that follows at once may resize it, or the page shows a blank frame. */
   private fitCanvas(): void {
     const canvas = this.renderer.domElement;
-    const ratio = this.renderer.getPixelRatio();
+    const ratio = this.pixelRatio;
     const [widthPx, heightPx] = [canvas.clientWidth, canvas.clientHeight];
     if (canvas.width === Math.floor(widthPx * ratio) && canvas.height === Math.floor(heightPx * ratio)) return;
+    this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(widthPx, heightPx, false);
     this.fitCamera();
   }
