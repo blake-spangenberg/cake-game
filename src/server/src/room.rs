@@ -57,7 +57,8 @@ pub struct RoomConfig {
     /// The length of the rounds the room starts, which a `?debug` page may change.
     pub round_ticks: u32,
     /// How long a round waits for the players in the room at its start to load its cake before
-    /// starting without them, who then play once loaded, with the time left.
+    /// starting without them, who then play once loaded, with the time left. A page preloads the
+    /// picked cake in the lobby, so it needs only the round trip, up to 1 s each way, and a swap.
     pub load_timeout_ms: u64,
     /// How far a connected player's world may trail their page's clock waiting for their inputs,
     /// beyond a resend's round trip, past which it steps on with their last input, so the
@@ -104,7 +105,7 @@ impl Default for RoomConfig {
     fn default() -> Self {
         Self {
             round_ticks: ROUND_TICKS,
-            load_timeout_ms: 10_000,
+            load_timeout_ms: 3_000,
             deadline_grace_ms: 2_000,
             max_input_lag_ms: 3_000,
             max_lead_ticks: TICKS_PER_S / 2,
