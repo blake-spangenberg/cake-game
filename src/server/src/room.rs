@@ -653,6 +653,8 @@ impl Room {
             outbox,
         };
         send(&player, &ServerMessage::Welcome { id, seat: player.token.clone() });
+        // Before seating them, so the broadcast skips the joiner, who gets the order with the round's state.
+        self.append_to_standup(id, &seat);
         self.players.insert(id, player);
         if let Some(round) = self.phase.find_joinable_round_mut() {
             round.ensure_player(id, &seat);
@@ -1080,12 +1082,17 @@ impl Room {
     }
 
     /// The Standup Order of everyone in the round or the room with a scrum update: the round's
-    /// players by their `standings`, those whose page closed included, then the spectators in join
-    /// order, which their ids follow.
+    /// players by their `standings`, those whose page closed included, with every miss sharing one
+    /// rank, and those who joined too late to be judged, who share it too.
     fn build_standup(&self, round: &Round, standings: &[Standing]) -> Vec<Member> {
-        let ranked: Vec<(PlayerId, u32)> = standings.iter().map(|standing| (standing.id, standing.rank)).collect();
+        let miss_rank = calc_miss_rank(standings);
         let members: BTreeSet<PlayerId> = self.players.keys().chain(self.bots.keys()).copied().collect();
-        let spectators: Vec<PlayerId> = members.into_iter().filter(|id| !round.replays.contains_key(id)).collect();
+        let late = members.into_iter().filter(|id| !round.replays.contains_key(id)).map(|id| (id, miss_rank));
+        let judged =
+            standings.iter().map(|standing| (standing.id, if is_miss(standing) { miss_rank } else { standing.rank }));
+        let mut ranked: Vec<(PlayerId, u32)> = judged.chain(late).collect();
+        // A cut that scores 0 without missing can rank between two misses.
+        ranked.sort_by_key(|&(_, rank)| rank);
         let find_seat = |id: PlayerId| {
             round
                 .seats
@@ -1093,11 +1100,25 @@ impl Room {
                 .or_else(|| self.bots.get(&id).map(|bot| &bot.seat))
                 .unwrap_or_else(|| &self.players[&id].seat)
         };
-        let choosers: Vec<Chooser> = order_choosers(&ranked, &spectators, shuffle_randomly)
+        let choosers: Vec<Chooser> = order_choosers(&ranked, shuffle_randomly)
             .into_iter()
             .map(|id| Chooser { id, preference: find_seat(id).standup_preference })
             .collect();
         calc_standup_order(&choosers).into_iter().map(|id| Member { id, name: find_seat(id).name.clone() }).collect()
+    }
+
+    /// Gives `id`, who joined during the results, the last slot of the standup order if their
+    /// `seat` has a scrum update and the order does not hold them, and tells every page seated.
+    fn append_to_standup(&mut self, id: PlayerId, seat: &Seat) {
+        let Phase::Results { standings, standup, .. } = &mut self.phase else {
+            return;
+        };
+        if seat.standup_preference.is_none() || standup.iter().any(|member| member.id == id) {
+            return;
+        }
+        standup.push(Member { id, name: seat.name.clone() });
+        eprintln!("{} (#{id}) joined after the standup order was settled: last", seat.name);
+        broadcast(&self.players, &ServerMessage::Results { standings: standings.clone(), standup: standup.clone() });
     }
 
     /// Changes the room's debug settings at player `id`'s word, if their page was opened with
@@ -1143,6 +1164,7 @@ impl Room {
             round.ensure_player(id, &seat);
             BotPlay::create(round.cake.get_model(), ready_at_ms)
         });
+        self.append_to_standup(id, &seat);
         self.bots.insert(id, Bot { seat, number: self.bots_added, play });
         self.broadcast_room();
     }
@@ -1412,6 +1434,15 @@ fn build_judging_order(standings: &[Standing]) -> Vec<&Standing> {
     shuffle_randomly(&mut order);
     order.sort_by_key(|standing| !is_miss(standing));
     order
+}
+
+/// The rank every miss, and every player who joined too late to be judged, shares in the standup
+/// order: the best a miss holds, else the one after the worst.
+fn calc_miss_rank(standings: &[Standing]) -> u32 {
+    if let Some(miss) = standings.iter().find(|standing| is_miss(standing)) {
+        return miss.rank;
+    }
+    standings.last().map_or(1, |worst| worst.rank + 1)
 }
 
 /// How long the judging counts `standing`'s grams: from the shortest count toward the longest, a

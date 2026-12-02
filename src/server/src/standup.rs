@@ -2,8 +2,7 @@
 //! updates in.
 //!
 //! Players choose slots in leaderboard order, best first, each taking the open slot
-//! closest to their preference, and spectators choose after every player, in join order. Anyone
-//! without a scrum update gets no slot.
+//! closest to their preference. Anyone without a scrum update gets no slot.
 
 use std::hash::{BuildHasher, RandomState};
 
@@ -43,21 +42,16 @@ pub fn calc_standup_order(choosers: &[Chooser]) -> Vec<PlayerId> {
     slots.into_iter().map(|slot| slot.expect("every slot is taken")).collect()
 }
 
-/// The order slots are chosen in: the `ranked` players, given best first as `(id, rank)`, then
-/// the `spectators` as given. Players sharing a rank choose in the order `shuffle` leaves them in.
-pub fn order_choosers(
-    ranked: &[(PlayerId, u32)],
-    spectators: &[PlayerId],
-    mut shuffle: impl FnMut(&mut [PlayerId]),
-) -> Vec<PlayerId> {
+/// The order slots are chosen in: the `ranked` players, given best first as `(id, rank)`. Players
+/// sharing a rank choose in the order `shuffle` leaves them in.
+pub fn order_choosers(ranked: &[(PlayerId, u32)], mut shuffle: impl FnMut(&mut [PlayerId])) -> Vec<PlayerId> {
     debug_assert!(ranked.is_sorted_by_key(|&(_, rank)| rank));
-    let mut order = Vec::with_capacity(ranked.len() + spectators.len());
+    let mut order = Vec::with_capacity(ranked.len());
     for tied in ranked.chunk_by(|a, b| a.1 == b.1) {
         let start = order.len();
         order.extend(tied.iter().map(|&(id, _)| id));
         shuffle(&mut order[start..]);
     }
-    order.extend_from_slice(spectators);
     order
 }
 

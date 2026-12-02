@@ -126,7 +126,8 @@ pub enum ServerMessage {
         standings: Vec<Standing>,
     },
     /// Every player's cut ranked, once the judging reveal ends, and the order everyone in the room,
-    /// spectators included, gives their standup update in.
+    /// spectators included, gives their standup update in. Sent again whenever a player with a
+    /// scrum update joins during the results, added last to the order.
     Results { standings: Vec<Standing>, standup: Vec<Member> },
     /// The client's world hash at `tick` differs from the server's replay.
     Desync { tick: u32 },

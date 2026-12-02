@@ -258,10 +258,18 @@ fn find_host(messages: &[ServerMessage]) -> Option<Option<PlayerId>> {
 }
 
 fn find_standup(messages: &[ServerMessage]) -> Option<Vec<PlayerId>> {
-    messages.iter().find_map(|message| match message {
-        ServerMessage::Results { standup, .. } => Some(standup.iter().map(|member| member.id).collect()),
-        _ => None,
-    })
+    find_standups(messages).into_iter().next()
+}
+
+/// The standup order of every results message, in the order they came.
+fn find_standups(messages: &[ServerMessage]) -> Vec<Vec<PlayerId>> {
+    messages
+        .iter()
+        .filter_map(|message| match message {
+            ServerMessage::Results { standup, .. } => Some(standup.iter().map(|member| member.id).collect()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn send_inputs(room: &mut Room, client: &Client, inputs: &[Input], now_ms: u64) {
@@ -840,7 +848,36 @@ fn results_stay_until_the_host_returns_everyone_to_a_lobby_preset_to_random() {
 }
 
 #[test]
-fn standup_order_seats_players_best_first_by_preference_then_spectators() {
+fn standup_order_seats_players_best_first_by_preference_then_a_player_joining_during_the_judging_last() {
+    let mut room = create_judging_room();
+    let mut alice = join_preferring(&mut room, 1, "Alice", 0.0, 0);
+    let bob = join_preferring(&mut room, 2, "Bob", 0.0, 0);
+    start_round(&mut room, &alice, &[&alice, &bob], 0);
+    // The placed cake has settled by tick 600 and the knife holds still, so Bob's later cut scores
+    // as Alice's does and ranks after it.
+    let mut settled = build_placement_inputs();
+    settled.resize(700, settled[299]);
+    send_inputs(&mut room, &alice, &settled[..600], 100);
+    send_cut(&mut room, &alice, 600, 100);
+    send_inputs(&mut room, &bob, &settled, 100);
+    send_cut(&mut room, &bob, 700, 100);
+    room.step(116);
+    // Too late to be judged, Carol joins during the judging.
+    let _carol = join_preferring(&mut room, 3, "Carol", 0.0, 200);
+    room.step(116 + 2 * LONGEST_JUDGING_SCENE_MS + JUDGING_TAIL_MS);
+
+    let messages = alice.take_messages();
+    let standings = find_results(&messages).unwrap();
+    assert!(standings.iter().all(|standing| standing.below_m3 > 0.0), "neither cut misses the cake");
+    let ranks: Vec<(PlayerId, u32)> = standings.iter().map(|standing| (standing.id, standing.rank)).collect();
+    assert_eq!(ranks, [(1, 1), (2, 2)]);
+    // All three want to go first: Alice takes the first slot, Bob the second, and Carol, who
+    // chooses as a miss would, after everyone, the one left.
+    assert_eq!(find_standup(&messages), Some(vec![1, 2, 3]));
+}
+
+#[test]
+fn a_player_joining_during_the_judging_chooses_among_the_misses() {
     let mut room = create_judging_room();
     let mut alice = join_preferring(&mut room, 1, "Alice", 1.0, 0);
     let bob = join_preferring(&mut room, 2, "Bob", 1.0, 0);
@@ -849,7 +886,6 @@ fn standup_order_seats_players_best_first_by_preference_then_spectators() {
     send_cut(&mut room, &alice, 300, 100);
     send_cut(&mut room, &bob, 0, 100);
     room.step(116);
-    // Joining during the judging, Carol spectates.
     let _carol = join_preferring(&mut room, 3, "Carol", 1.0, 200);
     room.step(116 + 2 * LONGEST_JUDGING_SCENE_MS + JUDGING_TAIL_MS);
 
@@ -857,9 +893,109 @@ fn standup_order_seats_players_best_first_by_preference_then_spectators() {
     let standings = find_results(&messages).unwrap();
     let ranks: Vec<(PlayerId, u32)> = standings.iter().map(|standing| (standing.id, standing.rank)).collect();
     assert_eq!(ranks, [(1, 1), (2, 2)]);
-    // All three want to go last: Alice, first to choose, gets the last slot, Bob the one before,
-    // and Carol, a spectator, the one left.
-    assert_eq!(find_standup(&messages), Some(vec![3, 2, 1]));
+    // All three want to go last: Alice, who chooses first, gets the last slot. Bob, a miss, and
+    // Carol, treated as one, choose in either order for the two before it.
+    let standup = find_standup(&messages).unwrap();
+    assert!(standup == [3, 2, 1] || standup == [2, 3, 1], "{standup:?}");
+}
+
+#[test]
+fn misses_at_different_ticks_and_a_player_joining_during_the_judging_choose_in_random_order() {
+    let play_round = || {
+        let mut room = create_judging_room();
+        let mut alice = join_preferring(&mut room, 1, "Alice", 1.0, 0);
+        let bob = join_preferring(&mut room, 2, "Bob", 1.0, 0);
+        let dave = join_preferring(&mut room, 4, "Dave", 1.0, 0);
+        start_round(&mut room, &alice, &[&alice, &bob, &dave], 0);
+        send_inputs(&mut room, &alice, &build_placement_inputs(), 100);
+        send_cut(&mut room, &alice, 300, 100);
+        send_cut(&mut room, &bob, 0, 100);
+        send_cut(&mut room, &dave, 50, 100);
+        room.step(116);
+        let _carol = join_preferring(&mut room, 3, "Carol", 1.0, 200);
+        room.step(116 + 3 * LONGEST_JUDGING_SCENE_MS + JUDGING_TAIL_MS);
+
+        let messages = alice.take_messages();
+        let ranks: Vec<(PlayerId, u32)> =
+            find_results(&messages).unwrap().iter().map(|standing| (standing.id, standing.rank)).collect();
+        assert_eq!(ranks, [(1, 1), (2, 2), (4, 3)], "Bob's miss ranks before Dave's on the leaderboard");
+        find_standup(&messages).unwrap()
+    };
+
+    // All four want to go last: Alice, who chooses first, gets the last slot, and the other three
+    // in a random order the rest, so Bob, the earlier miss, does not always choose next.
+    let standups: Vec<Vec<PlayerId>> = (0..20).map(|_| play_round()).collect();
+    for standup in &standups {
+        let mut others = standup[..3].to_vec();
+        others.sort_unstable();
+        assert_eq!((others, standup[3]), (vec![2, 3, 4], 1), "{standup:?}");
+    }
+    assert!(standups.iter().any(|standup| standup[2] != 2), "{standups:?}");
+}
+
+#[test]
+fn a_player_joining_during_the_results_is_added_last_to_the_standup_order_for_every_page() {
+    let mut room = create_room();
+    let mut alice = join_preferring(&mut room, 1, "Alice", 0.0, 0);
+    let mut bob = join_preferring(&mut room, 2, "Bob", 1.0, 0);
+    start_round(&mut room, &alice, &[&alice, &bob], 0);
+    send_cut(&mut room, &alice, 0, 100);
+    send_cut(&mut room, &bob, 0, 100);
+    room.step(116);
+    let mut carol = join_preferring(&mut room, 3, "Carol", 0.0, 200);
+
+    // Carol wants to go first, but the order was settled before she came.
+    assert_eq!(find_standups(&alice.take_messages()), [vec![1, 2], vec![1, 2, 3]]);
+    assert_eq!(find_standups(&bob.take_messages()), [vec![1, 2], vec![1, 2, 3]]);
+    let messages = carol.take_messages();
+    assert_eq!(find_standups(&messages), [vec![1, 2, 3]]);
+    let ranked: Vec<PlayerId> = find_results(&messages).unwrap().iter().map(|standing| standing.id).collect();
+    assert_eq!(ranked, [1, 2]);
+}
+
+#[test]
+fn a_player_without_a_scrum_update_joining_during_the_results_gets_no_slot_and_the_pages_no_new_order() {
+    let mut room = create_room();
+    let mut alice = join_preferring(&mut room, 1, "Alice", 0.0, 0);
+    start_round(&mut room, &alice, &[&alice], 0);
+    send_cut(&mut room, &alice, 0, 100);
+    room.step(116);
+    let mut bob = try_join(&mut room, 2, "Bob", None, None, 200).unwrap();
+
+    assert_eq!(find_standups(&alice.take_messages()), [vec![1]]);
+    assert_eq!(find_standups(&bob.take_messages()), [vec![1]]);
+}
+
+#[test]
+fn a_player_reopening_their_seat_during_the_results_keeps_their_slot() {
+    let mut room = create_room();
+    let mut alice = join_preferring(&mut room, 1, "Alice", 0.0, 0);
+    let mut bob = join_preferring(&mut room, 2, "Bob", 1.0, 0);
+    let alice_seat = find_seat(&alice.take_messages());
+    start_round(&mut room, &alice, &[&alice, &bob], 0);
+    send_cut(&mut room, &alice, 0, 100);
+    send_cut(&mut room, &bob, 0, 100);
+    room.step(116);
+    room.on_event(RoomEvent::Leave { connection: alice.connection }, 200);
+    let mut reopened = join_seat(&mut room, 3, "Alice", 0.0, Some(alice_seat), 300);
+
+    assert_eq!(reopened.id, 1);
+    assert_eq!(find_standups(&reopened.take_messages()), [vec![1, 2]]);
+    assert_eq!(find_standups(&bob.take_messages()), [vec![1, 2]]);
+}
+
+#[test]
+fn a_bot_added_during_the_results_is_added_last_to_the_standup_order() {
+    let mut room = create_room();
+    let mut alice = join_debug(&mut room, 1, "Alice", 0);
+    start_round(&mut room, &alice, &[&alice], 0);
+    send_cut(&mut room, &alice, 0, 100);
+    room.step(116);
+    send_debug(&mut room, &alice, DebugCommand::AddBot, 200);
+
+    let messages = alice.take_messages();
+    let bot = find_members(&messages).into_iter().find(|member| member.id != 1).unwrap();
+    assert_eq!(find_standups(&messages), [vec![1], vec![1, bot.id]]);
 }
 
 #[test]
@@ -1728,7 +1864,7 @@ fn a_player_without_a_scrum_update_plays_and_ranks_but_gets_no_standup_slot() {
     send_cut(&mut room, &alice, 0, 100);
     send_cut(&mut room, &bob, 0, 100);
     room.step(116);
-    // Joining during the judging, Carol and Dave spectate.
+    // Too late to be judged, Carol and Dave join during the judging.
     let _carol = try_join(&mut room, 3, "Carol", None, None, 200).unwrap();
     let _dave = join(&mut room, 4, "Dave", 200);
     room.step(116 + 2 * LONGEST_JUDGING_SCENE_MS + JUDGING_TAIL_MS);
@@ -1736,7 +1872,9 @@ fn a_player_without_a_scrum_update_plays_and_ranks_but_gets_no_standup_slot() {
     let messages = alice.take_messages();
     let ranked: Vec<PlayerId> = find_results(&messages).unwrap().iter().map(|standing| standing.id).collect();
     assert_eq!(ranked, [1, 2]);
-    assert_eq!(find_standup(&messages), Some(vec![1, 4]));
+    // Alice and Dave, both untouched, choose in either order, and Bob and Carol have no slot.
+    let standup = find_standup(&messages).unwrap();
+    assert!(standup == [1, 4] || standup == [4, 1], "{standup:?}");
 }
 
 #[test]

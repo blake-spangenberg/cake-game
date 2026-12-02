@@ -56,8 +56,7 @@ fn a_lone_chooser_takes_the_only_slot() {
 }
 
 #[test]
-fn players_choose_best_first_with_tied_ranks_shuffled_among_themselves_then_spectators_in_join_order() {
+fn players_choose_best_first_with_tied_ranks_shuffled_among_themselves() {
     let ranked = [(10, 1), (11, 2), (12, 2), (13, 2), (14, 5), (15, 6), (16, 6)];
-    let spectators = [3, 8];
-    assert_eq!(order_choosers(&ranked, &spectators, reverse), [10, 13, 12, 11, 14, 16, 15, 3, 8]);
+    assert_eq!(order_choosers(&ranked, reverse), [10, 13, 12, 11, 14, 16, 15]);
 }
