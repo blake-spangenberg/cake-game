@@ -76,6 +76,11 @@ pub struct RoomConfig {
     /// How long a player whose page closed keeps their seat past their last activity, for the page
     /// to reopen into.
     pub seat_hold_ms: u64,
+    /// How long a connected page may go unheard, past which the player counts as absent: the
+    /// start no longer waits for them to load the cake, and once every present player has cut,
+    /// their world is cut where it stands rather than waited for to the deadline. A page in view
+    /// sends something at least every second, so this only has to outlast a stall in the network.
+    pub absent_after_ms: u64,
     /// How long the judging waits after the round's last cut, for every page's opponent views to
     /// play it: the 2.2 s knife motion plus their playback lag.
     pub judging_delay_ms: u64,
@@ -104,6 +109,7 @@ impl Default for RoomConfig {
             max_input_lag_ms: 3_000,
             max_lead_ticks: TICKS_PER_S / 2,
             seat_hold_ms: 60 * 60 * 1000,
+            absent_after_ms: 7_500,
             judging_delay_ms: 3_000,
             judging_hold_ms: 500,
             judging_min_count_ms: 1_500,
@@ -187,6 +193,11 @@ pub enum RoomEvent {
     Ready {
         connection: ConnectionId,
     },
+    /// A page in view reporting in, which says nothing the page's other events do not, but keeps
+    /// a page that sends no others from counting as gone.
+    Heartbeat {
+        connection: ConnectionId,
+    },
     Input {
         connection: ConnectionId,
         tick: u32,
@@ -236,6 +247,7 @@ impl RoomEvent {
             | Self::SetRoundLength { connection, .. }
             | Self::ReturnToLobby { connection }
             | Self::Ready { connection }
+            | Self::Heartbeat { connection }
             | Self::Input { connection, .. }
             | Self::Cut { connection, .. }
             | Self::Hash { connection, .. }
@@ -252,6 +264,8 @@ struct Player {
     token: String,
     /// When the player last did something themselves, as opposed to their page reporting in.
     last_active_ms: u64,
+    /// When the room last heard anything from the connection, a page's report included.
+    last_heard_ms: u64,
     /// Whether the page was opened with `?debug`, so it may change the room's debug settings and hears them.
     is_debug: bool,
     outbox: Outbox,
@@ -443,6 +457,7 @@ impl Room {
             event => {
                 // A connection the room replaced or disconnected may still have events on their way.
                 if let Some(id) = self.find_player_id(event.get_connection()) {
+                    self.mark_heard(id, now_ms);
                     self.on_player_event(id, event, now_ms);
                 }
             }
@@ -476,6 +491,7 @@ impl Room {
                 self.return_to_lobby(id);
             }
             RoomEvent::Ready { .. } => self.mark_loaded(id, now_ms),
+            RoomEvent::Heartbeat { .. } => {}
             RoomEvent::Input { tick, input, .. } => {
                 // A page sends an input every tick of play, so only one that changed is the player's own doing.
                 if let Some((replay, clock_tick)) = self.find_replay_within_lead(id, "input", tick, now_ms) {
@@ -531,6 +547,17 @@ impl Room {
         self.players.iter().find(|(_, player)| player.connection == connection).map(|(&id, _)| id)
     }
 
+    /// Whether the room waits on player `id`: a bot, or a connected page heard from within
+    /// [`RoomConfig::absent_after_ms`]. A player whose page closed is never present.
+    fn is_present(&self, id: PlayerId, now_ms: u64) -> bool {
+        if self.bots.contains_key(&id) {
+            return true;
+        }
+        self.players
+            .get(&id)
+            .is_some_and(|player| now_ms.saturating_sub(player.last_heard_ms) <= self.config.absent_after_ms)
+    }
+
     fn expire_held_seats(&mut self, now_ms: u64) {
         let hold_ms = self.config.seat_hold_ms;
         self.held_seats.retain(|id, held| {
@@ -540,6 +567,13 @@ impl Room {
             }
             is_kept
         });
+    }
+
+    /// Notes that the room just heard from player `id`'s page, whatever it sent.
+    fn mark_heard(&mut self, id: PlayerId, now_ms: u64) {
+        if let Some(player) = self.players.get_mut(&id) {
+            player.last_heard_ms = now_ms;
+        }
     }
 
     /// Notes that player `id` did something themselves just now.
@@ -555,7 +589,8 @@ impl Room {
     fn step_phase(&mut self, now_ms: u64) {
         match std::mem::take(&mut self.phase) {
             Phase::Loading { round, named, since_ms }
-                if named.is_subset(&round.loaded) || now_ms >= since_ms + self.config.load_timeout_ms =>
+                if named.iter().all(|&id| round.loaded.contains(&id) || !self.is_present(id, now_ms))
+                    || now_ms >= since_ms + self.config.load_timeout_ms =>
             {
                 self.start_playing(round, since_ms, now_ms);
             }
@@ -608,7 +643,15 @@ impl Room {
         if let Phase::Loading { round, .. } = &mut self.phase {
             round.loaded.remove(&id);
         }
-        let player = Player { connection, seat: seat.clone(), token, last_active_ms: now_ms, is_debug, outbox };
+        let player = Player {
+            connection,
+            seat: seat.clone(),
+            token,
+            last_active_ms: now_ms,
+            last_heard_ms: now_ms,
+            is_debug,
+            outbox,
+        };
         send(&player, &ServerMessage::Welcome { id, seat: player.token.clone() });
         self.players.insert(id, player);
         if let Some(round) = self.phase.find_joinable_round_mut() {
@@ -936,6 +979,9 @@ impl Room {
                 send(player, &build_resume_message(replay));
             }
         }
+        if judging_at_ms.is_none() {
+            self.cut_absent_once_present_have_cut(round, now_ms);
+        }
         announce_new_cuts(round, players);
         if judging_at_ms.is_none() && round.replays.values().all(Replay::is_cut) {
             *judging_at_ms = Some(now_ms + self.config.judging_delay_ms);
@@ -950,6 +996,25 @@ impl Room {
             broadcast_poses(round, players);
         }
         false
+    }
+
+    /// Once every present round player has cut, cuts the worlds of the absent ones where they
+    /// stand, so the judging does not wait to the deadline for players who are not there to cut.
+    /// A round with no present player waits for the deadline, as every round did.
+    fn cut_absent_once_present_have_cut(&self, round: &mut Round, now_ms: u64) {
+        let (present, absent): (Vec<PlayerId>, Vec<PlayerId>) =
+            round.replays.keys().copied().partition(|&id| self.is_present(id, now_ms));
+        if present.is_empty() || !present.iter().all(|id| round.replays[id].is_cut()) {
+            return;
+        }
+        for id in absent {
+            let replay = round.replays.get_mut(&id).expect("absent players come from the round's replays");
+            if replay.is_cut() {
+                continue;
+            }
+            eprintln!("{} (#{id}) is absent: cut where their world stands", round.seats[&id].name);
+            replay.cut_where_it_stands();
+        }
     }
 
     /// Ranks every cut and starts the reveal that judges each player in the order

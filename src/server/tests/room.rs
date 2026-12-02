@@ -36,6 +36,9 @@ const LOAD_TIMEOUT_MS: u64 = 10_000;
 const JUDGING_DELAY_MS: u64 = 3_000;
 /// An hour, as the owner set it.
 const SEAT_HOLD_MS: u64 = 3_600_000;
+/// The silence after which the room counts a page absent, as the server sets it. The base config
+/// has none, so a test's silent pages stay present unless it says otherwise.
+const ABSENT_AFTER_MS: u64 = 7_500;
 /// The real judging reveal's lengths, for the tests of it.
 const JUDGING_HOLD_MS: u64 = 500;
 const JUDGING_MAX_COUNT_MS: u64 = 3_700;
@@ -108,6 +111,7 @@ const fn build_config(max_lead_ticks: u32, judging_delay_ms: u64) -> RoomConfig 
         max_input_lag_ms: MAX_INPUT_LAG_MS,
         max_lead_ticks,
         seat_hold_ms: SEAT_HOLD_MS,
+        absent_after_ms: u64::MAX,
         judging_delay_ms,
         judging_hold_ms: 0,
         judging_min_count_ms: 0,
@@ -959,6 +963,77 @@ fn a_round_no_page_loaded_by_the_load_timeout_starts_on_time_and_judges_its_unto
     assert_eq!((standings[0].id, standings[0].tick, standings[0].has_touched), (1, ROUND_TICKS, false));
 }
 
+/// A room that counts a page unheard for [`ABSENT_AFTER_MS`] absent, whose judging shows in the
+/// step that finds every player cut.
+fn create_absence_room() -> Room {
+    let config = RoomConfig { absent_after_ms: ABSENT_AFTER_MS, ..build_config(WHOLE_ROUND_LEAD_TICKS, 0) };
+    Room::create(config, Catalog::create([(CAKE.to_string(), build_slice_missing_cake())]))
+}
+
+fn send_heartbeat(room: &mut Room, client: &Client, now_ms: u64) {
+    room.on_event(RoomEvent::Heartbeat { connection: client.connection }, now_ms);
+}
+
+#[test]
+fn the_start_does_not_wait_for_a_page_unheard_for_the_absence_but_waits_for_one_still_heard_from() {
+    let mut room = create_absence_room();
+    let mut alice = join(&mut room, 1, "Alice", 0);
+    let bob = join(&mut room, 2, "Bob", 0);
+    let mut carol = join(&mut room, 3, "Carol", 0);
+    claim_host(&mut room, &alice, HOST_PASSWORD);
+    // Bob reports in until the start, Carol is silent from joining.
+    send_heartbeat(&mut room, &bob, 7_000);
+    room.on_event(RoomEvent::Start { connection: alice.connection }, 8_000);
+    room.on_event(RoomEvent::Ready { connection: alice.connection }, 8_100);
+    room.step(8_116);
+    assert!(!alice.take_messages().contains(&ServerMessage::Start { elapsed_ms: 0 }));
+
+    room.on_event(RoomEvent::Ready { connection: bob.connection }, 8_200);
+    carol.take_messages();
+    room.step(8_216);
+    let messages = carol.take_messages();
+    assert!(messages.contains(&ServerMessage::StillLoading { players: vec![3] }));
+    assert!(messages.contains(&ServerMessage::Start { elapsed_ms: 0 }));
+}
+
+#[test]
+fn once_every_present_player_has_cut_a_page_unheard_for_the_absence_is_cut_where_its_world_stands() {
+    let mut room = create_absence_room();
+    let mut alice = join(&mut room, 1, "Alice", 0);
+    let bob = join(&mut room, 2, "Bob", 0);
+    let carol = join(&mut room, 3, "Carol", 0);
+    start_round(&mut room, &alice, &[&alice, &bob, &carol], 0);
+    // Bob and Carol go quiet, which only Carol's page keeps up as a heartbeat does.
+    send_heartbeat(&mut room, &carol, 4_000);
+    send_cut(&mut room, &alice, 0, 4_100);
+    room.step(4_116);
+    assert_eq!(find_results(&alice.take_messages()), None);
+
+    send_heartbeat(&mut room, &carol, 8_000);
+    room.step(8_016);
+    assert_eq!(find_results(&alice.take_messages()), None);
+
+    send_cut(&mut room, &carol, 0, 8_100);
+    room.step(8_116);
+    let standings = find_results(&alice.take_messages()).unwrap();
+    assert_eq!(standings.len(), 3);
+    assert!(!find_standing(&standings, 2).has_touched);
+    assert!(find_standing(&standings, 2).tick < ROUND_TICKS);
+}
+
+#[test]
+fn a_round_whose_every_page_is_unheard_for_the_absence_plays_to_the_deadline() {
+    let mut room = create_absence_room();
+    let mut alice = join(&mut room, 1, "Alice", 0);
+    start_round(&mut room, &alice, &[&alice], 0);
+    room.step(ROUND_MS - 17);
+    assert_eq!(find_results(&alice.take_messages()), None);
+
+    room.step(ROUND_MS + GRACE_MS);
+    let standings = find_results(&alice.take_messages()).unwrap();
+    assert_eq!(standings[0].tick, ROUND_TICKS);
+}
+
 #[test]
 fn a_page_joining_while_the_round_loads_plays_it_without_holding_up_its_start() {
     let mut room = create_room();
@@ -1045,7 +1120,6 @@ fn a_player_who_leaves_mid_round_lets_go_and_is_cut_and_ranked_at_the_deadline()
     let bob = join(&mut room, 2, "Bob", 0);
     start_round(&mut room, &alice, &[&alice, &bob], 0);
     send_inputs(&mut room, &alice, &build_placement_inputs(), 100);
-    send_cut(&mut room, &alice, 300, 100);
     // Bob leaves mid-carry, holding the cake.
     let bob_inputs = &build_placement_inputs()[..200];
     send_inputs(&mut room, &bob, bob_inputs, 100);
@@ -1062,29 +1136,30 @@ fn a_player_who_leaves_mid_round_lets_go_and_is_cut_and_ranked_at_the_deadline()
 }
 
 #[test]
-fn a_leaver_is_cut_as_the_round_ends_and_the_judging_waits_for_every_tile_to_play_the_last_cut() {
+fn a_leaver_is_cut_once_every_present_player_has_cut_and_the_judging_waits_for_every_tile_to_play_the_last_cut() {
     let mut room = create_room_with(WHOLE_ROUND_LEAD_TICKS, JUDGING_DELAY_MS);
     let mut alice = join(&mut room, 1, "Alice", 0);
     let bob = join(&mut room, 2, "Bob", 0);
     start_round(&mut room, &alice, &[&alice, &bob], 0);
     send_inputs(&mut room, &alice, &build_placement_inputs(), 100);
-    send_cut(&mut room, &alice, 300, 100);
     send_inputs(&mut room, &bob, &build_placement_inputs()[..200], 100);
     room.step(116);
     room.on_event(RoomEvent::Leave { connection: bob.connection }, 200);
-    // The round's clock reads tick 898 here, and 900, its last, at ROUND_MS.
-    room.step(ROUND_MS - 17);
-    let before_end = alice.take_messages();
-    assert!(!before_end.iter().any(|message| matches!(message, ServerMessage::Cut { id: 2, .. })));
+    room.step(216);
+    let before_cut = alice.take_messages();
+    assert!(!before_cut.iter().any(|message| matches!(message, ServerMessage::Cut { id: 2, .. })));
 
-    room.step(ROUND_MS);
-    let at_end = alice.take_messages();
-    assert!(at_end.iter().any(|message| matches!(message, ServerMessage::Cut { id: 2, tick: ROUND_TICKS, .. })));
-    assert!(at_end.contains(&ServerMessage::PlayOver));
-    assert_eq!(find_judging(&at_end), None);
-    room.step(ROUND_MS + JUDGING_DELAY_MS - 1);
+    send_cut(&mut room, &alice, 300, 300);
+    room.step(316);
+    let at_cut = alice.take_messages();
+    assert!(
+        at_cut.iter().any(|message| matches!(message, ServerMessage::Cut { id: 2, tick, .. } if *tick < ROUND_TICKS))
+    );
+    assert!(at_cut.contains(&ServerMessage::PlayOver));
+    assert_eq!(find_judging(&at_cut), None);
+    room.step(316 + JUDGING_DELAY_MS - 1);
     assert_eq!(find_judging(&alice.take_messages()), None);
-    room.step(ROUND_MS + JUDGING_DELAY_MS);
+    room.step(316 + JUDGING_DELAY_MS);
     assert!(find_judging(&alice.take_messages()).is_some());
 }
 
@@ -1720,16 +1795,8 @@ fn a_disconnected_clients_cut_still_on_its_way_does_not_reach_its_world() {
     send_cut(&mut room, &alice, 0, now_ms);
     send_cut(&mut room, &bob, 0, now_ms);
     room.step(now_ms + 16);
-    assert_eq!(find_results(&alice.take_messages()), None);
-
-    // Bob's world waited for his first input until he left, and catches up a few ticks a step.
-    let mut messages = Vec::new();
-    for step_ms in (now_ms + 32..=ROUND_MS + GRACE_MS).step_by(16) {
-        room.step(step_ms);
-        messages.extend(alice.take_messages());
-    }
-    let standings = find_results(&messages).unwrap();
-    assert_eq!(find_standing(&standings, 2).tick, ROUND_TICKS);
+    let standings = find_results(&alice.take_messages()).unwrap();
+    assert!(!find_standing(&standings, 2).has_touched);
 }
 
 #[test]

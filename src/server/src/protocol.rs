@@ -53,6 +53,9 @@ pub enum ClientMessage {
     ReturnToLobby,
     /// The round's cake is loaded, so the round may start.
     Ready,
+    /// A page in view says it is still there, about once a second. A page hidden, asleep, or
+    /// frozen sends none, which is how the room tells a player who has gone away.
+    Heartbeat,
     /// `Cut!` pressed with the world at `tick`, after the inputs before it.
     Cut { tick: u32 },
     /// [`World::calc_hash`] at `tick`, in decimal, since JSON numbers cannot hold every `u64`.

@@ -41,8 +41,8 @@ pub const MAX_MESSAGE_SIZE: usize = 256;
 /// Text messages a connection may send at once, past which it must keep to
 /// [`TEXT_MESSAGES_PER_S`] or be closed.
 ///
-/// A page sends a hash a second and a control message per click, while each of some, such as a
-/// host claim, costs a message to every player.
+/// A page sends a hash and a heartbeat a second and a control message per click, while each of
+/// some, such as a host claim, costs a message to every player.
 pub const TEXT_MESSAGE_BURST: u32 = 30;
 pub const TEXT_MESSAGES_PER_S: u32 = 10;
 /// Events the connections may have waiting for the room, past which each waits its turn to add
@@ -395,6 +395,7 @@ fn to_control_event(connection: ConnectionId, parsed: ClientMessage) -> Option<R
         ClientMessage::Start => Some(RoomEvent::Start { connection }),
         ClientMessage::ReturnToLobby => Some(RoomEvent::ReturnToLobby { connection }),
         ClientMessage::Ready => Some(RoomEvent::Ready { connection }),
+        ClientMessage::Heartbeat => Some(RoomEvent::Heartbeat { connection }),
         ClientMessage::Cut { tick } => Some(RoomEvent::Cut { connection, tick }),
         ClientMessage::Hash { tick, hash } => match hash.parse() {
             Ok(hash) => Some(RoomEvent::Hash { connection, tick, hash }),

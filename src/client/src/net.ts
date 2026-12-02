@@ -113,6 +113,7 @@ type ClientMessage =
   | { type: "start" }
   | { type: "return_to_lobby" }
   | { type: "ready" }
+  | { type: "heartbeat" }
   | { type: "cut"; tick: number }
   | { type: "hash"; tick: number; hash: string };
 
@@ -319,6 +320,13 @@ export class Net {
 
   sendReady(): void {
     this.sendJson({ type: "ready" });
+  }
+
+  /** Tells the server this page is in view and still there, so the room does not count its player as gone. */
+  sendHeartbeat(): void {
+    // Before the socket opens there is nothing to join yet, and sending would throw.
+    if (this.socket.readyState !== WebSocket.OPEN) return;
+    this.sendJson({ type: "heartbeat" });
   }
 
   sendCut(tick: number): void {

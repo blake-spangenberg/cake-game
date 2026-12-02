@@ -223,6 +223,12 @@ impl Replay {
         self.queue.push_back(Entry::Cut { tick });
     }
 
+    /// Cuts the world at the tick it has reached, for a player the round no longer waits for. It
+    /// does not count as the player touching the controls.
+    pub fn cut_where_it_stands(&mut self) {
+        self.world.cut();
+    }
+
     pub fn push_hash(&mut self, tick: u32, hash: u64) {
         self.queue.push_back(Entry::Hash { tick, hash });
     }

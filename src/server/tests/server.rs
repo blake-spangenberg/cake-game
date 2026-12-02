@@ -384,6 +384,12 @@ async fn a_page_rejoining_with_its_seat_token_while_its_old_connection_is_open_t
 }
 
 #[test]
+fn the_clients_heartbeat_message_is_the_type_alone() {
+    let heartbeat: ClientMessage = serde_json::from_str(r#"{"type":"heartbeat"}"#).unwrap();
+    assert_eq!(heartbeat, ClientMessage::Heartbeat);
+}
+
+#[test]
 fn a_join_that_leaves_out_the_scrum_update_and_debug_has_an_update_and_is_no_debug_page() {
     let join: ClientMessage =
         serde_json::from_str(r#"{"type":"join","name":"Bot 1","standup_preference":0.5}"#).unwrap();

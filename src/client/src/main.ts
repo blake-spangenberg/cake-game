@@ -33,6 +33,8 @@ const MAX_TICKS_PER_FRAME = 5;
 const CATCH_UP_BUDGET_MS = 40;
 /** Frames beyond the simulation's tick rate would show nothing new, so they are not drawn. */
 const MAX_FRAMES_PER_S = 60;
+/** How often a page in view tells the server it is still there, which a hidden, frozen, or sleeping page does not. */
+const HEARTBEAT_MS = 1000;
 /** How long a round's cake that failed to load waits before the page tries it again. */
 const LOAD_RETRY_MS = 1000;
 /**
@@ -872,9 +874,14 @@ picker.addEventListener("change", () => {
   picker.blur();
   if (online.kind === "practice") void startRound();
 });
+function sendHeartbeatInView(): void {
+  if (!document.hidden) room?.getNet()?.sendHeartbeat();
+}
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) letGo(performance.now());
+  else sendHeartbeatInView();
 });
+setInterval(sendHeartbeatInView, HEARTBEAT_MS);
 queueFrame();
 room?.handOver({ onMessage: (message, heldMs) => onServerMessage(ageMessage(message, heldMs)), onLost });
 if (room) watchActivity(() => void rejoinAfterInactivity());
